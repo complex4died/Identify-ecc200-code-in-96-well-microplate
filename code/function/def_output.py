@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 
 STATUS_NAMES = {
+    "recovered": "逐孔补读",
+    "single_hit": "仅一次命中，待复核",
     "decoded": "已解码",
     "unread": "未读出（空孔或漏读）",
     "ambiguous": "位置待复核",
@@ -35,9 +37,13 @@ def draw_plate(image, mapping):
                 _draw_code(annotated, result, label, color, scale)
         else:
             x, y = (int(round(v)) for v in well.center)
-            cv2.drawMarker(annotated, (x, y), (0, 165, 255), cv2.MARKER_CROSS, round(18 * scale), max(2, round(2 * scale)))
-            cv2.putText(annotated, well.name + " ?", (max(0, x - round(25 * scale)), max(round(24 * scale), y - round(16 * scale))),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8 * scale, (0, 165, 255), max(2, round(2 * scale)), cv2.LINE_AA)
+            color, suffix = ((220, 120, 0), " +") if well.status == "recovered" else (
+                ((0, 165, 255), " ?") if well.status == "unread" else ((0, 0, 255), " !"))
+            cv2.drawMarker(annotated, (x, y), color, cv2.MARKER_CROSS,
+                           round(18 * scale), max(2, round(2 * scale)))
+            cv2.putText(annotated, well.name + suffix,
+                        (max(0, x - round(25 * scale)), max(round(24 * scale), y - round(16 * scale))),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8 * scale, color, max(2, round(2 * scale)), cv2.LINE_AA)
     for index, (result, _) in enumerate(mapping.unassigned, 1):
         _draw_code(annotated, result, f"OUT-{index}", (0, 0, 255), scale)
     return annotated
@@ -46,8 +52,8 @@ def draw_plate(image, mapping):
 def print_plate(mapping):
     print("孔位\t状态\t样本编号 / 待复核候选")
     for well in mapping.wells:
-        values = [result.text for result in well.results]
-        display = repr(well.sample_id) if well.status == "decoded" else repr(values)
+        values = well.candidates
+        display = repr(well.sample_id) if well.sample_id else repr(values)
         print(f"{well.name}\t{STATUS_NAMES[well.status]}\t{display}")
     if mapping.unassigned:
         print(f"另有 {len(mapping.unassigned)} 个结果未分配到孔位：")
@@ -82,10 +88,13 @@ def save_plate(output_path, annotated, mapping):
     csv_path = output_path.with_suffix(".csv")
     with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["well", "row", "column", "sample_id", "status", "candidates", "mapping_mode"])
+        writer.writerow(["well", "row", "column", "sample_id", "status", "candidates", "mapping_mode",
+                         "presence_hint", "retry_methods", "image_sha256"])
         for well in mapping.wells:
             writer.writerow([well.name, chr(65 + well.row), well.column + 1, well.sample_id,
-                             well.status, json.dumps([r.text for r in well.results], ensure_ascii=False), mapping.mode])
+                             well.status, json.dumps(well.candidates, ensure_ascii=False), mapping.mode,
+                             well.presence, json.dumps({k: sorted(v) for k, v in well.retry_hits.items()},
+                                                       ensure_ascii=False), mapping.photo_hash])
     # 越界结果不能丢失，也不混入固定孔位表。
     unassigned_path = output_path.with_name(output_path.stem + "_unassigned.csv")
     with unassigned_path.open("w", encoding="utf-8-sig", newline="") as handle:

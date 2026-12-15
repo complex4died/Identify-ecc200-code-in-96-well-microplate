@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>孔位复核 · @TITLE@</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.6 system-ui;color:#183448;background:#f3f6f7;margin:0 auto;padding:2rem;max-width:1280px}
+h1,h2,p{margin:0 0 .65rem}small{font-size:14px;color:#9a4b0e}
+main{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+article{background:white;border-radius:12px;border:1px solid #d8e1e6;padding:14px;overflow-wrap:anywhere}
+img{display:block;width:100%;max-width:400px;margin:auto auto 10px;border-radius:6px}
+button,select,input{padding:10px;font:inherit;border:1px solid #afbec8;border-radius:6px;background:white}
+article input,select{margin-top:8px;width:100%}input:disabled{background:#edf2f4}
+button{background:#126457;color:white;cursor:pointer}header{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:1rem 0}
+</style>
+<h1>孔位复核 · @TITLE@</h1>
+<p>待复核 @COUNT@ 孔，网格外 @OUT@ 条。请先核对标注图的 A1 方向和未分配表。图片以孔中心为准，边缘可能出现相邻标签。</p>
+<p>不确定时保留待复核并补拍。所有修改仅在本页暂存，关闭前请下载记录，再用 review.py 生成新矩阵。</p>
+<form>
+<header><input id="operator" aria-label="复核人" placeholder="复核人" required><button>下载复核记录</button><span role="status"></span></header>
+<main>@CARDS@</main></form>
+<script>
+const cards=[...document.querySelectorAll('article')];
+for(const c of cards){
+  const action=c.querySelector('select'), input=c.querySelector('input');
+  action.onchange=()=>{input.disabled=action.value!=='manual';input.required=!input.disabled;
+    if(input.disabled) input.value=''; else input.focus()};
+}
+document.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  const operator=document.querySelector('#operator').value.trim(), changes=[];
+  for(const c of cards){
+    const action=c.querySelector('select').value;
+    if(action) changes.push({well:c.dataset.well,action,value:c.querySelector('input').value.trim()});
+  }
+  const msg=document.querySelector('[role=status]');
+  if(!operator||!changes.length){msg.textContent='请填写复核人并至少处理一个孔位';return}
+  const json=JSON.stringify({sha256:'@DIGEST@',operator,changes},null,2);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+  a.download='review-'+'@DIGEST@'.slice(0,12)+'.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  msg.textContent='已生成 '+changes.length+' 条复核记录';
+};
+</script></html>

@@ -37,5 +37,6 @@ env/
 # Generated outputs (existing tracked examples remain in the repository)
 /dir_output/
 /dir_work/
+/instance/
 /saved_image.*
 /saved_image_*

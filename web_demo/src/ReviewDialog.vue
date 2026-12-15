@@ -1,0 +1,157 @@
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { X, Check, Download, ArrowLeft, List, Grid3x3, CircleCheck, PencilLine, Info } from 'lucide-vue-next'
+import Crop from './Crop.vue'
+import MatrixSwitch from './MatrixSwitch.vue'
+import { makeFiles } from './plate'
+const props = defineProps({ photo:Object, wells:Array, pending:Array, help:Boolean, downloads:Boolean, mapping:Object })
+const view=defineModel('view',{type:String,required:true})
+const matrixName=computed(()=>view.value==='sample'?'Sample ID':'ECC200 ID')
+const emit = defineEmits(['close','select','confirm','back','reset','download'])
+const el=ref(null)
+const chosen=ref([])
+const attested=ref(false)
+const completed=ref(props.downloads)
+const urls=ref({})
+const emptyCount = computed(()=>props.wells.filter(w=>w.empty).length)
+const unassigned = computed(()=>props.photo?.unassigned || [])
+const selectable = computed(()=>props.pending.filter(w=>!w.id).map(w=>w.name))
+const allSelected = computed(()=>selectable.value.length>0 && chosen.value.length===selectable.value.length)
+function toggleAll(checked) {
+  chosen.value = checked ? [...selectable.value] : []
+}
+function release() {
+  Object.values(urls.value).forEach(url=>URL.revokeObjectURL(url))
+  urls.value={}
+}
+function build() {
+  const files = makeFiles(props.wells,props.mapping,view.value)
+  release()
+  for (const [name, content] of Object.entries(files)) {
+    urls.value[name] = URL.createObjectURL(new Blob([content], {type:'text/csv;charset=utf-8'}))
+  }
+  completed.value=true
+}
+function confirm() {
+  if(props.pending.length) {
+    emit('confirm',chosen.value)
+    chosen.value=[]
+  } else if(attested.value) {
+    build()
+    emit('confirm',null)
+  }
+}
+onMounted(()=>{
+  if(props.downloads) build()
+  el.value.showModal()
+})
+watch(view,()=>{if(completed.value) build()})
+onBeforeUnmount(()=>{release();el.value?.close()})
+</script>
+<template>
+  <dialog ref="el" @cancel.prevent="emit('close')" aria-labelledby="dialog-title" :class="{wide:!help&&!completed&&pending.length}">
+    <button class="close" aria-label="关闭" @click="emit('close')"><X/></button>
+    <template v-if="help">
+      <h2 id="dialog-title">如何复核孔板</h2>
+      <ol>
+        <li>选择或拖入一张照片，整板入镜，A1 在左上方，12 列横向排列。仅上传照片即可查看 ECC200 ID 矩阵。</li>
+        <li>可同时或随后导入 UTF-8 CSV 样本表，包含 ecc200_id 和 sample_id 两列。导入后默认显示 Sample ID，可切换到 ECC200 ID 查看原管码。</li>
+        <li>点击孔位核对局部原图。修改 ECC200 ID 并保存后会重新匹配样本。未匹配时请核对管码或替换样本表。</li>
+        <li>在「集中复核」中核对局部图。若所有可勾选的孔都为空，可点「全选」，再点「标记 N 个空孔」。有标签的孔请取消勾选并核对管码。</li>
+        <li>确认后可下载位置明细和当前选中的矩阵。切换矩阵可分别下载，两个矩阵使用相同的文件名。刷新或关闭页面会清除本次任务。</li>
+      </ol>
+      <button class="primary" @click="emit('close')">知道了</button>
+    </template>
+    <template v-else-if="completed">
+      <div class="success"><CircleCheck/></div>
+      <h2 id="dialog-title">复核完成</h2>
+      <p>有效管码 {{96-emptyCount}} 个，空孔 {{emptyCount}} 个。{{mapping?'切换后可分别下载两种矩阵，保存时请注意同名文件。':'选择需要的 CSV 文件下载。'}}</p>
+      <div v-if="mapping" class="download-view"><span>下载矩阵</span><MatrixSwitch v-model="view"/></div>
+      <a v-for="(url,name) in urls" :key="name" :href="url" :download="name" @click="emit('download')">
+        <List v-if="name==='plate.csv'"/><Grid3x3 v-else/>
+        <span><strong>{{name}}</strong><small>{{name==='plate.csv'?(mapping?'孔位、管码与样本编号 · 96 行':'孔位与管码 · 96 行'):matrixName+' 矩阵 · 8 行 × 12 列'}}</small></span>
+        <Download/>
+      </a>
+      <footer><button class="link" @click="emit('back')"><ArrowLeft/>返回修改</button><button class="primary" @click="emit('reset')">下一块孔板</button></footer>
+    </template>
+    <template v-else-if="pending.length">
+      <h2 id="dialog-title">复核 {{pending.length}} 个孔位</h2>
+      <div class="batch-tools">
+        <p v-if="selectable.length">只勾选确定为空的孔位。{{selectable.length<pending.length?'已有管码的孔位不参与全选。':'有标签时请录入或核对管码。'}}</p>
+        <p v-else>请逐孔核对管码。{{mapping?'如有未匹配的管码，也可返回更换样本表。':''}}</p>
+        <label v-if="selectable.length" class="select-all">
+          <input type="checkbox" :checked="allSelected" :indeterminate="chosen.length>0 && !allSelected"
+            @change="toggleAll($event.target.checked)">
+          {{allSelected?'取消全选':'全选'}}
+        </label>
+      </div>
+      <div class="batch">
+        <article v-for="w in pending" :key="w.name" :class="{checked:chosen.includes(w.name)}">
+          <label>
+            <Crop :photo="photo" :well="w"/>
+            <strong>{{w.name}}</strong><small>{{ w.issue }}</small>
+            <span v-if="!w.id"><input type="checkbox" v-model="chosen" :value="w.name" :aria-label="w.name+' 确认为空孔'">确认为空孔</span>
+            <span v-else class="code">{{w.id}}</span>
+          </label>
+          <button class="link" @click="emit('select',w.index,chosen)"><PencilLine/>{{w.id?'核对管码':'录入编号'}}</button>
+        </article>
+      </div>
+      <footer>
+        <button class="outline" @click="emit('close')">返回</button>
+        <button v-if="selectable.length" class="primary" @click="confirm" :disabled="!chosen.length"><Check/>标记 {{chosen.length}} 个空孔</button>
+      </footer>
+    </template>
+    <template v-else>
+      <h2 id="dialog-title">确认复核结果</h2>
+      <p>{{ photo.filename }} · 共 96 孔<br v-if="mapping"><template v-if="mapping">{{mapping.name}} · 已匹配 {{96-emptyCount}} 条，共 {{mapping.byCode.size}} 条记录</template></p>
+      <div class="summary">
+        <span>有效管码 <b>{{96-emptyCount}}</b></span>
+        <span>人工修改 <b>{{wells.filter(w=>w.kind==='manual').length}}</b></span>
+        <span>确认空孔 <b>{{emptyCount}}</b></span>
+      </div>
+      <p v-if="unassigned.length" class="warn"><Info/>网格外有 {{unassigned.length}} 个编号，未计入结果。请核对 {{ unassigned.join('、') }}</p>
+      <label class="approve"><input type="checkbox" v-model="attested">我已核对 A1 方向、{{mapping?'管码与样本对应关系':'管码'}}和空孔位置</label>
+      <footer>
+        <button class="outline" @click="emit('close')">返回检查</button>
+        <button class="primary" :disabled="!attested" @click="confirm"><Check/>确认并生成 CSV</button>
+      </footer>
+    </template>
+  </dialog>
+</template>
+<style scoped>
+dialog {border:0;padding:30px;border-radius:16px;width:min(490px,94vw);max-width:94vw;max-height:92dvh;overflow:auto;color:var(--text);box-shadow:0 16px 75px #0e26322e}
+dialog.wide {width:min(742px,94vw)}
+dialog::backdrop {background:rgb(12 27 43 / 46%);backdrop-filter:blur(3px)}
+.close {position:absolute;right:18px;top:18px;color:var(--secondary);width:30px;height:30px;border-radius:6px}
+.close:hover{background:#f0f4f6}
+h2 {font-size:20px}
+p,ol {font-size:14px;color:#55677a;line-height:1.6;margin:10px 0 20px;overflow-wrap:anywhere}
+ol{padding-left:20px}li+li{margin-top:10px}
+footer { display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:24px }
+.batch-tools {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 2px 12px}
+.batch-tools p {margin:0}
+.select-all {display:flex;align-items:center;gap:8px;min-height:34px;min-width:calc(4em + 24px);flex:none;cursor:pointer;color:var(--accent);font-weight:550}
+.select-all input {cursor:pointer}
+.batch {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;max-height:60dvh;overflow:auto;padding:2px}
+article {padding:10px;border-radius:10px;border:1px solid var(--line);display:grid;align-content:start;gap:9px;}
+article.checked {border-color:var(--accent);background:#effbf6}
+article label {cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:center}
+article .crop {grid-column:1/-1;max-height:clamp(84px,14vh,158px);margin:auto;width:min(100%,clamp(84px,14vh,158px))}
+article label span,.approve {font-size:14px;display:flex;align-items:center;gap:8px;grid-column:1/-1;cursor:pointer}
+.code {overflow-wrap:anywhere;cursor:default}
+.download-view {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+input {margin:0;width:16px;height:16px;accent-color:var(--accent)}
+article button.link{justify-content:flex-start;padding-top:9px;border-top:1px solid var(--line)}
+.summary {display:flex;gap:12px;border:1px solid var(--line);border-radius:8px;padding:16px;margin:16px auto;justify-content:space-around}
+.summary span {color:var(--secondary);font-size:13px}
+.summary b {display:block;font-weight:600;font-size:22px;margin-top:4px;color:var(--text)}
+.warn {color:#995509}
+.success svg {color:var(--accent);width:36px;height:36px;margin-bottom:10px}
+a {display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-radius:10px;padding:16px;text-decoration:none;color:var(--text);margin-top:10px}
+a:hover{background:#f1fbf9;border-color:var(--accent)}
+a svg {color:var(--accent);width:22px;height:22px}
+a svg:last-child{margin-left:auto}
+a strong {font-size:15px}small {font-size:12px;color:var(--secondary)}
+a small {display:block;margin-top:5px}
+@media(max-width:600px){dialog{padding:22px 16px}.batch{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}article{padding:8px}article label{gap:4px}article label span,.approve{font-size:13px}footer{flex-wrap:wrap}}
+</style>

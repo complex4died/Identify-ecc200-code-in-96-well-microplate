@@ -1,3 +1,6 @@
 numpy==2.5.5
 opencv-python==5.1.0.95
 zxing-cpp==3.2.0
+
+Pillow==13.0.0
+pillow-heif==1.9.0

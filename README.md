@@ -1,5 +1,11 @@
 # ECC200 图片识别与孔位映射
 
+## MatrixMap 网页版
+
+在已配置的 Mac 上从项目根目录运行 `python3 run_web.py`，或双击 [启动 MatrixMap.command](web_demo/启动%20MatrixMap.command)。启动成功后可关闭终端。访问 [本机页面](http://127.0.0.1:8765/)，其他电脑使用程序打印的局域网地址。服务没有登录验证，请在可信内网使用。
+
+使用 `python3 run_web.py status` 查看地址，`python3 run_web.py restart` 重启，`python3 run_web.py stop` 停止。Mac 重启后需要再次启动。首次安装、限制为本机访问及样本表用法请看 [网页使用说明](web_demo/README.md)。
+
 ## 安装依赖
 
 已在 macOS、Python 3.12 环境完成测试。新环境可按下列方式安装：
@@ -11,13 +17,13 @@ python -m pip install -r requirements.txt
 ```
 
 `requirements.txt` 固定了本次通过测试的 NumPy、OpenCV 和 ZXing-C++ 版本。
-Windows 尚未进行实机验证；高拍仪采集尚未接入，当前输入为本地图片。
+Pillow 和 pillow-heif 用于读取 HEIC 照片并校正 EXIF 方向。Windows 和高拍仪尚未实机验证。
 
 在 `ecc200` 环境中，从项目目录运行：
 
 ```bash
 conda activate ecc200
-python code/main.py -i datas/simulation_real_1.jpg -o dir_work/plate_mapped.png
+python code/main.py -i datas/simulation_real_1.jpg -o dir_work/example/plate.png
 ```
 
 默认 8 行、12 列，以图片左上为 A1，从左到右、从上到下输出 A1～H12。
@@ -27,8 +33,62 @@ python code/main.py -i datas/simulation_real_1.jpg -o dir_work/plate_mapped.png
 直接保存、不打开窗口：
 
 ```bash
-python code/main.py -i datas/simulation_real_1.jpg -o dir_work/plate_mapped.png --no-show
+python code/main.py -i datas/simulation_real_1.jpg -o dir_work/example/plate.png --no-show
 ```
+
+## 漏读时如何处理
+
+默认只重试未读孔，整图已解码的编号保持不变。使用 `--no-retry` 可关闭网格救援与逐孔补读。
+原图无法建网格时，程序会增加 Otsu 二值图的定位点并尝试小角度校正，标记为 `auto_rescue`。辅助定位点的编号不会直接进入结果。
+逐孔重试先测试原始裁剪、二值化、多角度旋转及形态学处理；证据不足且有候选或疑似有标签时再细分角度。
+编号需通过孔位中心校验，在至少两种处理方式下读到相同内容，且没有冲突、跨孔重复或网格外重名。多个处理版本来自同一照片，无法替代独立复核。
+
+- 在原命令后加 `--save-crops`，可将全部孔的 PNG 原图保存到 `*_crops/`。
+- 打开 `*_review.html`，检查未确认孔位。先核对标注图的方向和网格，网格错误请重新定位。
+- `presence_hint` 用中央区域边缘密度提示疑似空孔、疑似有标签或无法判断。只有人工确认才能标记为空孔。
+- 填写复核人，选择确认空孔或人工录入，无法确认时保留待复核。点击下载复核记录，在下方命令中将 JSON 路径替换成实际下载的文件路径。
+
+```bash
+python code/review.py -i dir_work/example/plate.csv -r review.json -o dir_work/reviewed_01
+```
+
+复核记录与原始明细的 SHA-256 绑定，原表包含解码后像素的摘要。请勿先用 Excel 修改原表。
+结果写入新目录下的 `reviewed.csv` 和 `reviewed_matrix.csv`。复核明细保留原值、原状态、操作人、处理时间和来源摘要。
+不允许覆盖已有编号、重复录入编号或复用输出目录。需要补录时在原页面一次性提交所有决定，已下载的记录不会自动合并。
+编号有前导零时，请在表格软件中按文本导入。
+
+## 批量识别与同板多帧
+
+```bash
+python code/batch.py -i photos -o dir_work/batch_01
+python code/batch.py -i same_plate_photos -o dir_work/frames_01 --same-plate
+```
+
+批处理按默认 8×12 读取目录第一层照片，每张保留独立的标注图、明细、矩阵和复核页。输出目录必须是新目录。
+`summary.csv` 记录每张图的读数、未确认数、网格外结果和错误。耗时包含照片读取和识别，不含结果文件写入。
+有单图失败时继续处理其余照片，结束时返回非零退出码，不合并。失败图可单独使用 `--select-grid`。
+
+只有操作者确认照片来自同一块板、位置和方向未变时才用 `--same-plate`。换板必须分目录。
+像素完全相同的帧、与首帧共同已读孔不足 20 个或一致率低于 95% 时拒绝合并。相似度检查无法保证同一板架。
+`consensus.csv` 和 `consensus_matrix.csv` 仅接受至少两帧分别确认且无冲突的编号，少数异议也会拦截。未读孔仍留空。
+多帧结果独立保存，不覆盖单张结果，不从历史编号补全。
+
+## 拍照、视频与可选解码器
+
+```bash
+python code/capture.py --video plate.mp4 --count 5 --stride 8 -o dir_work/video_frames
+python code/capture.py --camera 0 --size 3840 2160 --count 5 --stride 8 -o dir_work/camera_frames
+python code/batch.py -i dir_work/camera_frames -o dir_work/camera_result --same-plate
+```
+
+只有显式运行摄像头命令才会打开指定设备。摄像头编号和请求分辨率需按实际设备选择，终端显示实际保存尺寸。
+此处用 OpenCV 读取系统视频源。未验证特定高拍仪、厂商 SDK 或 Windows 取图。
+
+以下选项默认关闭，单图与批量均可使用，额外依赖未纳入核心安装清单。
+
+- `--dmtx` 使用 libdmtx 对证据不足的孔尝试灰度和 Otsu 两种解码。需可被系统找到的 libdmtx 原生库和 `pylibdmtx`。测试用版本为 0.7.8 和 0.1.10。
+- `--obb-model /path/to/trusted.pt` 使用已安装的 Ultralytics 对剩余疑难孔做旋转框定位、透视校正和 ZXing 重读。仅加载自己信任的本地模型。权重未放入仓库。
+- `--reconstruct` 配合 `--obb-model` 使用，针对 10～26 模块的偶数边长小型方码尝试重新采样。重建只能贡献一种方法，单独命中不会自动接受。
 
 ## 输出目录和格式
 
@@ -52,11 +112,15 @@ python code/main.py -i datas/simulation_real_1.jpg -o dir_work --no-show
 - `code/function/def_grid.py`：计算码中心、拟合透视网格、保留完整孔位和异常状态。
 - `code/function/def_output.py`：终端输出、孔位标注、CSV 导出。
 
+- `def_crop.py`、`def_enhance.py`、`def_retry.py` 负责裁剪、增强、重试和去重。
+- `def_obb.py` 提供可选定位与重建，`def_review.py`、`review.html` 生成本机复核页。
+- `code/batch.py`、`code/review.py`、`code/capture.py` 分别执行批量与多帧、复核回填、设备或视频取帧。
+
 ## 自动映射的条件
 
 自动模式先对中心坐标分行、分列，再拟合二维透视变换。它适用于完整入镜、
 行列大致水平、每行每列至少有两个成功解码结果的规则孔板。
-它不根据样本编号推断孔位，也不恢复漏读编号。
+网格只提供孔位坐标，补读必须有当前图像的解码证据。
 
 自动模式依赖上述假设，并非可靠识别板架外轮廓或 A1 标记；
 裁掉整行、强烈旋转、严重透视、整行整列漏读时不能保证自动定位。
@@ -99,11 +163,13 @@ python code/main.py -i datas/ecc200_demo.png -o dir_work/demo.png --rows 2 --col
 ## 状态和输出
 
 CSV 始终保留全部孔位，默认共 96 行，不会因漏读而把后面的编号前移。
-只有 `decoded` 状态写入正式 `sample_id`；其他状态保持该列空白，已读取内容放在 `candidates` 列供核对。
+自动识别时只有 `decoded` 和 `recovered` 状态写入正式 `sample_id`；其他状态保持该列空白，已读取内容放在 `candidates` 列供核对。
 
 | 状态 | 含义 | 图上显示 |
 |---|---|---|
 | decoded | 单一且位置符合网格的解码结果 | 绿色框、孔位名 |
+| recovered | 逐孔补读通过，方法可查看 retry_methods | 蓝色 + |
+| single_hit | 只有一种处理方式读出，需复核 | 红色 ! |
 | unread | 没有成功解码结果，无法区分空孔和漏读 | 橙色十字、孔位名 ? |
 | ambiguous | 标签中心偏离理论孔位超过间距的 35% | 红色框、孔位名 ! |
 | conflict | 同一孔位有多个候选码 | 红色框、孔位名 ! |

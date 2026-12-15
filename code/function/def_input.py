@@ -21,6 +21,39 @@ def resolve_output_path(input_path, output_path):
     return output_path
 
 
+def read_photo(path):
+    if path.suffix.lower() in {".heic", ".heif"}:
+        try:
+            from PIL import Image, ImageOps
+            import pillow_heif
+            import numpy as np
+        except ImportError as error:
+            raise RuntimeError("处理 HEIC 请安装 pillow-heif 和 Pillow") from error
+        pillow_heif.register_heif_opener()
+        with Image.open(path) as photo:
+            return cv2.cvtColor(np.asarray(ImageOps.exif_transpose(photo).convert("RGB")),
+                                cv2.COLOR_RGB2BGR)
+    image = cv2.imread(str(path))
+    if image is None:
+        raise ValueError(f"无法读取照片：{path}")
+    return image
+
+
+def recognition_options(parser):
+    parser.add_argument("--no-retry", action="store_true", help="只用原图解码，关闭补读和网格救援")
+    parser.add_argument("--dmtx", action="store_true", help="对证据不足的孔再尝试 libdmtx")
+    parser.add_argument("--obb-model", type=Path, help="可信的本地 YOLO-OBB 权重文件")
+    parser.add_argument("--reconstruct", action="store_true", help="对旋转框尝试小型方码重建")
+    parser.add_argument("--save-crops", action="store_true", help="保存所有孔的原图裁剪")
+
+
+def validate_options(parser, args):
+    if args.no_retry and (args.dmtx or args.obb_model):
+        parser.error("--no-retry 不能与备用识别引擎同时使用")
+    if args.reconstruct and not args.obb_model:
+        parser.error("--reconstruct 需要 --obb-model")
+
+
 def load_input(include_options=False):
     """读取照片；默认保留原来的二项返回值，主程序可额外获取参数。"""
     parser = argparse.ArgumentParser(description="ECC200 解码、空间排序和孔位映射。")
@@ -34,7 +67,9 @@ def load_input(include_options=False):
     calibration.add_argument("--corners", type=float, nargs=8, metavar="N",
                              help="四角孔中心原图坐标：A1、A末列、末行末列、末行1，共 8 个数")
     parser.add_argument("--no-show", action="store_true", help="不打开窗口，直接保存标注图和 CSV")
+    recognition_options(parser)
     args = parser.parse_args()
+    validate_options(parser, args)
     if not 2 <= args.rows <= 26 or not 2 <= args.cols <= 48:
         parser.error("行数应为 2～26，列数应为 2～48。")
     if args.select_grid and args.no_show:
@@ -45,9 +80,10 @@ def load_input(include_options=False):
         args.output = resolve_output_path(args.input, args.output)
     except ValueError as error:
         parser.error(str(error))
-    image = cv2.imread(str(args.input))
-    if image is None:
-        parser.error(f"无法读取照片，请检查格式或文件是否损坏：{args.input}")
+    try:
+        image = read_photo(args.input)
+    except (ValueError, RuntimeError, OSError) as error:
+        parser.error(str(error))
     if include_options:
         return image, args.output, args
     return image, args.output

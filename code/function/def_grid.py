@@ -13,10 +13,18 @@ class Well:
     center: tuple
     results: list = field(default_factory=list)
     status: str = "unread"
+    retry_hits: dict = field(default_factory=dict)
+    presence: str = "unknown"
+
+    @property
+    def candidates(self):
+        return [r.text for r in self.results] + list(self.retry_hits)
 
     @property
     def sample_id(self):
         # 只有单一且位置可靠的结果进入正式编号列。
+        if self.status == "recovered":
+            return next(iter(self.retry_hits))
         return self.results[0].text if self.status == "decoded" else ""
 
 
@@ -26,6 +34,7 @@ class PlateMapping:
     unassigned: list
     image_to_grid: np.ndarray
     mode: str
+    photo_hash: str = ""
 
 
 def barcode_center(result):
@@ -86,6 +95,22 @@ def _auto_transform(points, rows, cols):
     projected = _project(points, matrix)
     if not np.isfinite(projected).all():
         raise ValueError("自动网格无效，请手动指定四角。")
+    # RANSAC 用于排除离群值。只纳入与原分组一致的近邻，避免边缘行被少数偏移的管盖拉歪。
+    if np.max(np.abs(projected - np.rint(projected))) <= 0.35:
+        return matrix
+    for _ in range(3):
+        grid = np.rint(projected)
+        near = np.max(np.abs(projected - grid), axis=1) < 0.35
+        near &= ((grid >= 0) & (grid < [cols, rows])).all(axis=1)
+        if near.mean() < 0.85:
+            break
+        refined, _ = cv2.findHomography(points[near], grid[near])
+        if refined is None or not np.isfinite(refined).all():
+            break
+        updated = _project(points, refined)
+        if not np.isfinite(updated).all() or not np.array_equal(np.rint(updated[near]), grid[near]):
+            break
+        matrix, projected = refined, updated
     return matrix
 
 
@@ -119,6 +144,10 @@ def map_to_plate(results, rows=8, cols=12, corners=None):
         elif well.status != "ambiguous":
             well.status = "decoded"
     for well in wells:
+        if well.results:
+            well.presence = "code"
+            if not well.results[0].text:
+                well.status = "ambiguous"
         if len(well.results) > 1:
             well.status = "conflict"
     by_value = {}
