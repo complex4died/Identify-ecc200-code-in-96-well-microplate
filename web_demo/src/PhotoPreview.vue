@@ -1,13 +1,25 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { ArrowRight, FileSpreadsheet, ImageUp, RefreshCw, RotateCcw, RotateCw, TriangleAlert } from 'lucide-vue-next'
+import { ArrowRight, FileSpreadsheet, ImageUp, RefreshCw, RotateCcw, RotateCw, TriangleAlert, X } from 'lucide-vue-next'
 import ReviewModal from './ReviewModal.vue'
 import GridAlignment from './GridAlignment.vue'
-import { requestPhoto, readPlate } from './plate.js'
+import { requestPhoto, readPlate, readSampleInfo } from './plate.js'
 
-const props=defineProps({file:File,tableName:String,supplement:Boolean,resume:Object})
+const props=defineProps({file:File,table:Object,supplement:Boolean,resume:Object})
 const emit=defineEmits(['ready','close'])
 const file=shallowRef(props.file), picker=ref(), image=shallowRef()
+// Apply preview changes only after successful recognition. Cancel keeps the current task intact.
+const table=shallowRef(props.table), sheetPicker=ref(), readingSheet=ref(false)
+async function chooseSheet(csv) {
+  if(!csv || readingSheet.value || busy.value) return
+  readingSheet.value=true
+  error.value=''
+  try {
+    table.value=await readSampleInfo(csv)
+  } catch(e) {
+    error.value=e.message+(table.value?' 仍使用原样本表。':'')
+  } finally { readingSheet.value=false }
+}
 const rotation=ref(0), busy=ref(false), error=ref('')
 const alignment=shallowRef(null), grid=ref()
 const fileSize=computed(()=>file.value.size<1024**2 ? Math.ceil(file.value.size/1024)+' KB' :
@@ -37,7 +49,7 @@ async function preview(selected) {
   await run(false)
 }
 async function run(recognize,assist=false) {
-  if(busy.value || (recognize && !image.value)) return
+  if(busy.value || readingSheet.value || (recognize && !image.value)) return
   if(alignment.value && !grid.value?.ready) return
   busy.value=true
   error.value=''
@@ -58,7 +70,7 @@ async function run(recognize,assist=false) {
         alignment:{hits:alignment.value.hits,corners}}
     }
     if(signal.aborted) URL.revokeObjectURL(result.preview)
-    else emit('ready',result)
+    else emit('ready',result,table.value)
   } catch(e) {
     if(!signal.aborted && e.alignment && !alignment.value) {
       alignment.value=e.alignment
@@ -91,10 +103,9 @@ onBeforeUnmount(()=>controller.abort())
           <span v-if="image?.fallback">备用解码</span>
         </div>
       </div>
-      <button class="link" :disabled="busy" @click="picker.click()"><ImageUp/>换一张</button>
+      <button class="link" :disabled="busy || readingSheet" @click="picker.click()"><ImageUp/>换一张</button>
       <input ref="picker" type="file" hidden accept="image/*" @change="preview($event.target.files[0]);$event.target.value=''">
     </div>
-    <div v-if="tableName && !alignment" class="sheet"><FileSpreadsheet/>{{tableName}}</div>
     <GridAlignment v-if="alignment" ref="grid" :size="size" :image="image" :rotation="rotation" :alignment="alignment" :busy="busy"/>
     <div v-else-if="image" class="orientation">
       <div class="frame">
@@ -112,14 +123,24 @@ onBeforeUnmount(()=>controller.abort())
         <div class="direction" aria-hidden="true"><b>A1</b><ArrowRight/>A12</div>
         <span><strong v-if="size.h>size.w">当前是竖图。</strong>请让 12 列横向排列，{{supplement?'方向尽量与主图一致。':'A1 位于左上角。'}}</span>
       </div>
+      <div v-if="!supplement" class="sheet">
+        <input ref="sheetPicker" hidden type="file" accept=".csv" @change="chooseSheet($event.target.files[0]);$event.target.value=''">
+        <button class="link" :title="table?.name" :disabled="busy || readingSheet" @click="sheetPicker.click()">
+          <FileSpreadsheet/><span>{{readingSheet?'读取中…':table?.name || '导入样本表（可选）'}}</span>
+        </button>
+        <template v-if="table">
+          <span>{{table.byCode.size}} 条记录</span>
+          <button aria-label="移除样本表" :disabled="busy || readingSheet" @click="table=null;error=''"><X/></button>
+        </template>
+      </div>
     </div>
     <div v-else-if="busy" class="waiting" role="status"><RefreshCw class="spin"/>正在读取照片并生成预览…</div>
     <div v-if="error" class="alert" role="alert"><TriangleAlert/>{{error}}</div>
     <template #actions>
       <button v-if="alignment" class="outline" :disabled="busy" @click="back">返回预览</button>
       <button v-else class="outline" @click="emit('close')">取消</button>
-      <button v-if="image && !alignment" class="link" :disabled="busy" @click="run(true,true)">辅助定位</button>
-      <button class="primary" :disabled="busy || (!!alignment && !grid?.ready)" @click="run(!!image)">
+      <button v-if="image && !alignment" class="link" :disabled="busy || readingSheet" @click="run(true,true)">辅助定位</button>
+      <button class="primary" :disabled="busy || readingSheet || (!!alignment && !grid?.ready)" @click="run(!!image)">
         <RefreshCw v-if="busy" class="spin"/>{{busy?(image?'正在识别…':'读取中…'):alignment?'确认网格并识别':image?'开始识别':'重试预览'}}
       </button>
     </template>
@@ -142,7 +163,11 @@ onBeforeUnmount(()=>controller.abort())
 .specs span {white-space:nowrap}
 .specs span+span::before {content:'·';margin:0 6px}
 .meta button {flex:none;margin-left:auto;min-height:32px}
-.sheet {gap:5px;color:var(--dark)}
+.sheet {gap:6px;color:var(--dark);margin:8px 0 0;justify-content:center}
+.sheet button {min-height:34px;min-width:32px}
+.sheet button span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sheet>span {flex:none}
+.photo-preview:not(.aligning) :deep(footer) {margin-top:8px}
 .sheet svg {width:15px}
 .frame {background:#18232e;border-radius:10px;overflow:hidden}
 .frame svg {width:100%;height:clamp(180px,46dvh,460px);stroke:none}
@@ -168,6 +193,11 @@ onBeforeUnmount(()=>controller.abort())
   .meta button {grid-row:1;grid-column:2}
   .specs {grid-column:1/-1;margin-top:0}
 }
+@media(max-height:650px) and (orientation:portrait) {
+  .frame svg {height:clamp(135px,calc(92dvh - 352px),42dvh)}
+  .toolbar {margin-block:8px}
+  .sheet {margin:4px 0 0}
+}
 @media(min-width:540px) and (max-height:520px) {
   .info,.specs {display:flex;align-items:center;margin-top:0}
   .info>span {margin-right:12px}
@@ -178,7 +208,9 @@ onBeforeUnmount(()=>controller.abort())
   .frame svg {height:clamp(130px,calc(92dvh - 146px),320px)}
   .toolbar {margin:8px 0}
   .orientation {display:grid;grid-template-columns:1fr minmax(270px,40%);gap:0 14px}
+  .sheet {grid-column:2;margin:0}
   .frame {grid-row:span 2}
+  .orientation:has(.sheet) .frame {grid-row:span 3}
   .toolbar {align-self:end;gap:6px}
   .toolbar .outline {padding:0 9px;font-size:13px}
   .hint {align-self:start;flex-direction:column;gap:5px;text-align:center;font-size:13px}

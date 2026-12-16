@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, shallowRef, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { CloudUpload, CircleHelp, Check, FileDown, RefreshCw, TriangleAlert, X, ImageUp, FileSpreadsheet } from 'lucide-vue-next'
+import { CloudUpload, CircleHelp, Check, FileDown, RefreshCw, TriangleAlert, X, ArrowLeft, FileSpreadsheet, Grid3x3 } from 'lucide-vue-next'
+import StartPanel from './StartPanel.vue'
 import PhotoViewer from './PhotoViewer.vue'
 import PlateGrid from './PlateGrid.vue'
 import WellReview from './WellReview.vue'
@@ -8,13 +9,18 @@ import ReviewDialog from './ReviewDialog.vue'
 import JointReview from './JointReview.vue'
 import SupplementReview from './SupplementReview.vue'
 import PhotoPreview from './PhotoPreview.vue'
-import { readPlate, readSampleInfo, classify, canBatchEmpty, remainingSamples, resolveDraft } from './plate'
+import { readDemo, readSampleInfo, classify, canBatchEmpty, remainingSamples, resolveDraft, demoSheetUrl } from './plate'
 import { assess, commitAssignments, jointWells } from './review.js'
 
-const photo=shallowRef(null), index=ref(0), busy=ref(false), error=ref(''), dialog=ref('')
+const photo=shallowRef(null), index=ref(0), operation=ref(''), error=ref(''), dialog=ref('')
+const busy=computed(()=>!!operation.value)
+const demo=computed(()=>!!photo.value?.example)
+// A personal sheet selected on the start page never enters the demo.
+const prepared=shallowRef(null)
 const picker=ref(), editor=ref(), dragging=ref(false), confirmed=ref(false), downloaded=ref(false)
 const csvPicker=ref(), mapping=shallowRef(null), view=ref('ecc200'), jointEditor=ref()
 const upload=shallowRef(null)
+const matrix=ref(null)
 const touch=window.matchMedia('(pointer: coarse)').matches
 const wells=computed(()=>classify(photo.value?.wells || [],mapping.value))
 const pending=computed(()=>wells.value.map((w,i)=>({...w,index:i})).filter(w=>w.pending))
@@ -68,37 +74,51 @@ function realign() {
 }
 function usePhoto(result,table) {
   revoke()
+  if(!result.example) prepared.value=null
   photo.value=result
   setMapping(table)
   index.value=result.example ? 0 : (pending.value[0]?.index ?? 0)
   closePreview()
+  goToTop()
 }
-async function load(file=null,csv=null) {
-  const tableOnly=!file && !!csv
-  if(busy.value || dialog.value) return
-  if(tableOnly ? !noDraft() : !allowClear()) return
-  busy.value=true
+function goToTop() {
+  nextTick(()=>{
+    window.scrollTo(0,0)
+    document.querySelector('main')?.focus({preventScroll:true})
+  })
+}
+async function startDemo() {
+  if(busy.value || dialog.value || photo.value) return
+  operation.value='demo'
   error.value=''
   try {
-    // A table chosen before the first real photo can also preview the example.
-    // Replacing a real plate starts a new task and never reuses its table.
-    const preselected=!photo.value || photo.value.example
-    const table=csv ? await readSampleInfo(csv) : (preselected ? mapping.value : null)
+    const result=await readDemo()
+    usePhoto(result,result.demoTable)
+  } catch {
+    error.value='暂时无法加载示例，请重试或上传自己的照片。'
+  } finally { operation.value='' }
+}
+async function load(file,csv) {
+  const tableOnly=!file
+  if(tableOnly ? !noDraft() : !allowClear()) return
+  operation.value=csv?'table':'photo'
+  error.value=''
+  try {
+    const table=csv ? await readSampleInfo(csv) : prepared.value
     if(tableOnly) {
-      setMapping(table)
-    } else if(file) {
+      if(photo.value) setMapping(table)
+      else prepared.value=table
+    } else {
       upload.value={file,table}
       dialog.value='preview'
-    } else {
-      usePhoto(await readPlate(),table)
     }
   } catch(e) {
-    error.value=(e instanceof TypeError || e instanceof SyntaxError ? '无法连接识别服务，请确认 MatrixMap 已启动并检查网络。' : e.message)
-      + (tableOnly ? ' 当前结果未变。' : photo.value?' 仍显示上一张照片。':'')
-  } finally { busy.value=false }
+    error.value=e.message+(photo.value?' 当前结果未变。':'')
+  } finally { operation.value='' }
 }
 function files(list,tableOnly=false) {
   if(!list?.length || busy.value || dialog.value) return
+  if(demo.value) { error.value='请先退出 Demo，再导入自己的照片或样本表。';return }
   if(list.length>2) { error.value='一次可上传一张照片和一份 CSV 样本表。';return }
   const csv=[...list].filter(file=>/\.csv$/i.test(file.name))
   const photos=[...list].filter(file=>!csv.includes(file))
@@ -181,22 +201,20 @@ function reset(){
   photo.value=null
   dialog.value=error.value=''
   setMapping(null)
+  goToTop()
 }
 function beforeClose(e){if(dirty.value){e.preventDefault();e.returnValue=true}}
 function drop(e){dragging.value=false; files(e.dataTransfer.files)}
 function drag(e){if(!dialog.value && !busy.value && e.dataTransfer.types.includes('Files')) dragging.value=true}
 function leave(e){if(!e.relatedTarget) dragging.value=false}
-onMounted(()=>{
-  window.addEventListener('beforeunload',beforeClose)
-  load()
-})
+onMounted(()=>window.addEventListener('beforeunload',beforeClose))
 onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeClose);revoke()})
 </script>
 
 <template>
   <div class="shell" @dragover.prevent="drag" @dragleave="leave" @drop.prevent="drop">
     <header>
-      <div class="container bar">
+      <div class="container bar" :class="{welcome:!photo}">
         <div class="brand">
           <svg viewBox="0 0 36 36" aria-hidden="true">
             <rect width="36" height="36" rx="10" fill="#087d6e"/>
@@ -205,56 +223,65 @@ onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeClose);revo
           MatrixMap
         </div>
         <h1>96 孔板识别与复核</h1>
+        <button v-if="photo" class="link jump-matrix" @click="matrix.showSelection()"><Grid3x3/>查看矩阵</button>
         <div class="actions">
           <button class="help" aria-label="操作说明" :disabled="busy" @click="dialog='help'"><CircleHelp/><span>操作说明</span></button>
-          <input type="file" ref="picker" hidden :multiple="!touch" :accept="touch?'image/*':'image/*,.heic,.heif,.hif,.jpg,.jpeg,.mpo,.webp,.avif,.png,.bmp,.tiff,.tif,.csv'" @change="files($event.target.files);$event.target.value=''">
-          <button class="outline upload" @click="picker.click()" :disabled="busy" :title="touch?'从相册或文件中选择一张照片':'可同时选择一张照片和一份 CSV 样本表'"><CloudUpload/>上传照片</button>
-          <input type="file" ref="csvPicker" hidden accept=".csv" @change="files($event.target.files,true);$event.target.value=''">
-          <div class="attach" :class="{linked:mapping}">
-            <button :disabled="busy" class="attach-file" @click="csvPicker.click()"
-              :aria-label="mapping?'替换样本表':'导入样本表（可选）'" :title="mapping?mapping.name+' · 点击替换':'导入 sample_info.csv（可选）'">
-              <FileSpreadsheet/><span v-if="mapping">{{mapping.name}}</span><span v-else>样本表<small>（可选）</small></span>
-            </button>
-            <button v-if="mapping" class="remove" title="移除样本表" aria-label="移除样本表" :disabled="busy" @click="removeMapping"><X/></button>
-          </div>
-          <button v-if="photo && confirmed" class="primary" @click="review" :disabled="busy"><FileDown/>下载结果</button>
-          <button v-else class="primary" @click="review" :disabled="busy||!photo"><Check/>确认结果</button>
+          <template v-if="!demo">
+            <input type="file" ref="picker" hidden :multiple="!touch" :accept="touch?'image/*':'image/*,.heic,.heif,.hif,.jpg,.jpeg,.mpo,.webp,.avif,.png,.bmp,.tiff,.tif,.csv'" @change="files($event.target.files);$event.target.value=''">
+            <input type="file" ref="csvPicker" hidden accept=".csv" @change="files($event.target.files,true);$event.target.value=''">
+          </template>
+          <template v-if="photo">
+            <button v-if="demo" class="outline upload" @click="reset"><ArrowLeft/>退出 Demo</button>
+            <button v-else class="outline upload" @click="picker.click()" :disabled="busy" :title="touch?'从相册或文件中选择一张照片':'可同时选择一张照片和一份 CSV 样本表'"><CloudUpload/>上传照片</button>
+            <div class="attach" :class="{linked:mapping}">
+              <a v-if="demo && mapping" class="attach-file" :href="demoSheetUrl" download="sample_info.csv" title="下载示例表">
+                <FileDown/><span>{{mapping.name}}</span>
+              </a>
+              <button v-else-if="demo" class="attach-file" @click="noDraft() && setMapping(photo.demoTable)"><FileSpreadsheet/>加载示例表</button>
+              <button v-else :disabled="busy" class="attach-file" @click="csvPicker.click()"
+                :aria-label="mapping?'替换样本表':'导入样本表（可选）'" :title="mapping?mapping.name+' · 点击替换':'导入 sample_info.csv（可选）'">
+                <FileSpreadsheet/><span v-if="mapping">{{mapping.name}}</span><span v-else>样本表<small>（可选）</small></span>
+              </button>
+              <button v-if="mapping" class="remove" title="移除样本表" aria-label="移除样本表" :disabled="busy" @click="removeMapping"><X/></button>
+            </div>
+            <button v-if="confirmed" class="primary" @click="review" :disabled="busy"><FileDown/>下载结果</button>
+            <button v-else class="primary" @click="review" :disabled="busy"><Check/>确认结果</button>
+          </template>
         </div>
       </div>
     </header>
-    <main class="container">
+    <main class="container" :class="{start:!photo}" tabindex="-1">
       <div v-if="error" class="alert" role="alert"><TriangleAlert/>{{error}}<button aria-label="关闭提示" @click="error=''"><X/></button></div>
-      <div v-if="!photo && busy" class="loading" role="status"><div>正在读取示例照片并识别孔位…</div></div>
-      <template v-if="photo">
-        <div :inert="busy">
-          <div class="calibration-note" v-if="photo.calibration || photo.unassigned.length">
-            <span v-if="photo.calibration">辅助定位 · 原图读到 {{photo.calibration.alignment.hits.length}} 个管码</span>
-            <span v-if="photo.unassigned.length" class="outside">网格外编号未自动分配 · {{photo.unassigned.join('、')}}</span>
-            <button v-if="photo.calibration" class="link" @click="realign">重新定位</button>
-          </div>
-          <div class="workbench">
-            <PhotoViewer :key="photo.preview" :photo="photo" :wells="wells" :index="index" @select="select"/>
-            <WellReview ref="editor" :key="photo.preview+index+wells[index].kind+wells[index].id" :photo="photo" :wells="wells" :pending="pending" :index="index" :mapping="mapping" :joint="joint" @select="select" @review="open('review')" @open="open" @change="setWell"/>
-          </div>
-          <PlateGrid :key="photo.preview" v-model:view="view" :mapped="!!mapping" :wells="wells" :index="index" @select="select"/>
-          <div class="note">
-            <span>{{mapping?'可输入任一编号，或从剩余样本中选择。核对两个编号后保存。':'仅上传照片可查看 ECC200 ID。导入样本表可切换至 Sample ID。'}}</span>
-            <span>照片由 MatrixMap 服务器处理 · 样本表仅在浏览器中匹配</span>
-          </div>
+      <StartPanel v-if="!photo" :table="prepared" :touch="touch" :busy="busy" :loading-demo="operation==='demo'"
+        @photo="picker.click()" @table="csvPicker.click()" @remove="prepared=null;error=''" @demo="startDemo"/>
+      <div v-else :inert="busy">
+        <div class="calibration-note" v-if="photo.calibration || photo.unassigned.length">
+          <span v-if="photo.calibration">辅助定位 · 原图读到 {{photo.calibration.alignment.hits.length}} 个管码</span>
+          <span v-if="photo.unassigned.length" class="outside">网格外编号未自动分配 · {{photo.unassigned.join('、')}}</span>
+          <button v-if="photo.calibration" class="link" @click="realign">重新定位</button>
         </div>
-      </template>
-      <section class="empty-panel panel" v-else-if="!busy">
-        <ImageUp/><h2>上传一张 96 孔板照片</h2>
-        <p>选择照片后可旋转方向，让 A1 位于左上方。样本表可单独导入。</p>
-        <button class="primary" @click="picker.click()">选择照片</button>
-        <button class="link" @click="load()">使用示例照片</button>
-      </section>
+        <div class="workbench">
+          <PhotoViewer :key="photo.preview" :photo="photo" :wells="wells" :index="index" @select="select"/>
+          <WellReview ref="editor" :key="photo.preview+index+wells[index].kind+wells[index].id" :photo="photo" :wells="wells" :pending="pending" :index="index" :mapping="mapping" :joint="joint" @select="select" @review="open('review')" @open="open" @change="setWell"/>
+        </div>
+        <PlateGrid ref="matrix" :key="photo.preview" v-model:view="view" :mapped="!!mapping" :wells="wells" :index="index" @select="select"/>
+        <div class="note">
+          <template v-if="demo">
+            <span>Demo · 样本编号为虚构数据。退出后可上传自己的照片。</span>
+            <span>{{mapping?'点击表名下载示例表，点 × 体验仅照片模式。':'点击「加载示例表」恢复 Sample ID 矩阵。'}}</span>
+          </template>
+          <template v-else>
+            <span>{{mapping?'可输入任一编号，或从剩余样本中选择。核对两个编号后保存。':'仅上传照片可查看 ECC200 ID。导入样本表可切换至 Sample ID。'}}</span>
+            <button class="link" @click="reset"><ArrowLeft/>返回首页</button>
+          </template>
+        </div>
+      </div>
     </main>
     <div class="cover" v-if="dragging || (busy && photo)" role="status">
-      <div v-if="dragging"><CloudUpload/>松开导入照片、CSV 样本表或两者</div>
-      <div v-else><RefreshCw class="spin"/>正在定位孔板并识别样本编号…</div>
+      <div v-if="dragging"><CloudUpload/>{{demo?'请先退出 Demo，再导入自己的文件':'松开导入照片、CSV 样本表或两者'}}</div>
+      <div v-else><RefreshCw class="spin"/>正在读取样本表…</div>
     </div>
-    <PhotoPreview v-if="dialog==='preview'" :file="upload.file" :resume="upload.resume" :table-name="upload.table?.name" @ready="usePhoto($event,upload.table)" @close="closePreview"/>
+    <PhotoPreview v-if="dialog==='preview'" :file="upload.file" :resume="upload.resume" :table="upload.table" @ready="usePhoto" @close="closePreview"/>
     <JointReview v-else-if="dialog==='joint'" ref="jointEditor" :photo="photo" :wells="wells" :mapping="mapping" @apply="applyJoint" @supplement="applySupplement" @close="dialog=''"/>
     <SupplementReview v-else-if="dialog==='supplement'" :photo="photo" :mapping="mapping" @apply="applySupplement" @close="dialog=''"/>
     <ReviewDialog v-else-if="dialog" v-model:view="view" :mapping="mapping" :joint="joint" :help="dialog==='help'" :downloads="dialog==='downloads'" :photo="photo" :wells="wells" :pending="pending" @select="manual" @joint="open('joint')" @close="dialog=''" @confirm="picked" @download="downloaded=true" @reset="reset" @back="confirmed=false;dialog=''"/>

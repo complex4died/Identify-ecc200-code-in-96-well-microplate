@@ -48,6 +48,16 @@ export async function readSampleInfo(file) {
   return { name:file.name, byCode, bySample }
 }
 
+export const demoSheetUrl = '/assets/sample_info.csv'
+
+export async function readDemo() {
+  const response = await fetch(demoSheetUrl)
+  if (!response.ok) throw new Error('示例样本表加载失败，请重试。')
+  const table = await readSampleInfo(new File([await response.blob()], 'sample_info.csv'))
+  const photo = await readPlate()
+  return { ...photo, demoTable:table }
+}
+
 // Only the last field edited is a draft. Store the code alone on confirmation.
 export function resolveDraft(mapping, wells, current, field, value) {
   const text = value.trim()

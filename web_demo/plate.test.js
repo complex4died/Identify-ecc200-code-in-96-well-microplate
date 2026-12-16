@@ -1,12 +1,36 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { names, makeFiles, classify, parseSampleInfo, readSampleInfo, matrixValue,
-  resolveDraft, remainingSamples, canBatchEmpty, requestPhoto, readPlate } from './src/plate.js'
+  resolveDraft, remainingSamples, canBatchEmpty, requestPhoto, readPlate, readDemo } from './src/plate.js'
 import { assess, jointPool, jointWells, draftAssignment, prepareAssignments,
   commitAssignments, comparePhotos, withSupplement } from './src/review.js'
 import { defaultCorners, transformation, matchHits, resizeGrid, validCorners, templateFor } from './src/alignment.js'
 
 const data = () => names.map(name=>({name,id:'S-'+name,original:'S-'+name,state:'decoded',empty:false}))
+
+test('demo loads its own CSV through normal validation and never attaches it to an upload',async t=>{
+  const photo=()=>({ok:true,json:async()=>({preview:'data:image/jpeg;base64,QQ==',wells:data()})})
+  const stub=t.mock.method(globalThis,'fetch',async url=>url==='/assets/sample_info.csv' ?
+    {ok:true,blob:async()=>new Blob(['sample_id,ecc200_id\nDEMO-001,S-A1'])} : photo())
+  const demo=await readDemo()
+  const real=await readPlate(new File(['input'],'simulation_real_1.jpg'))
+  URL.revokeObjectURL(demo.preview)
+  URL.revokeObjectURL(real.preview)
+  assert.deepEqual(stub.mock.calls.map(c=>c.arguments[0]),['/assets/sample_info.csv','/api/example','/api/recognize'])
+  assert.equal(demo.example,true)
+  assert.equal(demo.demoTable.byCode.get('S-A1'),'DEMO-001')
+  assert.equal(demo.demoTable.bySample.get('DEMO-001'),'S-A1')
+  assert.equal(real.example,false)
+  assert.equal(real.demoTable,undefined)
+})
+
+test('missing or malformed demo sheets do not start an example recognition', async t=>{
+  const responses=[{ok:false},{ok:true,blob:async()=>new Blob(['id\n1'])}]
+  const stub=t.mock.method(globalThis,'fetch',async()=>responses.shift())
+  await assert.rejects(readDemo(),/示例样本表/)
+  await assert.rejects(readDemo(),/ecc200_id/)
+  assert.deepEqual(stub.mock.calls.map(c=>c.arguments[0]),['/assets/sample_info.csv','/assets/sample_info.csv'])
+})
 
 test('the perspective overlay and the 96 row-major coordinates agree',()=>{
   const corners=[[85,110],[910,135],[845,570],[135,590]]

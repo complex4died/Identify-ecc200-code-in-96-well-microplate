@@ -84,7 +84,7 @@ function apply() {
   <ReviewModal v-else title="样本联合复核" @close="close">
     <div class="tools">
       <span role="status">复核 {{rows.length}} 孔 · 未分配样本 {{free.length}} 个</span>
-      <button class="link" @click="comparing=true"><ImagePlus/>{{photo.supplement?'更换补拍':'补拍识别'}}</button>
+      <button v-if="!photo.example" class="link" @click="comparing=true"><ImagePlus/>{{photo.supplement?'更换补拍':'补拍识别'}}</button>
       <button v-if="rows.length===2" class="outline" :disabled="!rows.some(row=>row.id)" @click="swap">
         <ArrowLeftRight/>交换 {{rows[0].well.name}} 和 {{rows[1].well.name}}
       </button>

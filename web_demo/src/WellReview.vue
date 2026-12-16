@@ -59,7 +59,7 @@ defineExpose({editing,focus})
     <div class="panel-head">
       <h2><ScanLine/>孔位复核</h2>
       <div class="arrows">
-        <button class="link supplement" @click="emit('open','supplement')" :title="photo.supplement?.filename || '用另一张照片核对孔位'"><ImagePlus/>{{photo.supplement?'更换补拍':'补拍识别'}}</button>
+        <button v-if="!photo.example" class="link supplement" @click="emit('open','supplement')" :title="photo.supplement?.filename || '用另一张照片核对孔位'"><ImagePlus/>{{photo.supplement?'更换补拍':'补拍识别'}}</button>
         <button aria-label="上一孔" title="上一孔" :disabled="index===0" @click="go(index-1)"><ChevronLeft/></button>
         <button aria-label="下一孔" title="下一孔" :disabled="index===95" @click="go(index+1)"><ChevronRight/></button>
       </div>

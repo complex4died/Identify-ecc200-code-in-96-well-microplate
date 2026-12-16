@@ -7,6 +7,7 @@ import { canBatchEmpty, makeFiles } from './plate'
 const props = defineProps({ photo:Object, wells:Array, pending:Array, help:Boolean, downloads:Boolean, mapping:Object, joint:Boolean })
 const view=defineModel('view',{type:String,required:true})
 const matrixName=computed(()=>view.value==='sample'?'Sample ID':'ECC200 ID')
+const filename=name=>props.photo?.example?'demo_'+name:name
 const emit = defineEmits(['close','select','confirm','back','reset','download','joint'])
 const reviewed = computed(()=>props.wells.filter(w=>w.kind==='manual' || w.warning))
 const el=ref(null)
@@ -57,26 +58,27 @@ onBeforeUnmount(()=>{release();el.value?.close()})
       <ol>
         <li>选择整板照片（支持 HEIF、HEIC）。在预览中左右旋转 90°，让 12 列横向排列、A1 在左上方，再点「开始识别」。仅上传照片即可查看 ECC200 ID 矩阵。</li>
         <li>未排满时，自动定位失败会进入「辅助定位」。核对 A1、A12、H12、H1 和样本位置，必要时拖动四角或平移网格。确认后逐孔补读。网格外的编号需单独核对，未读孔不一定为空。</li>
-        <li>可同时或随后导入 UTF-8 CSV 样本表，包含 ecc200_id 和 sample_id 两列。导入后默认显示 Sample ID，可切换到 ECC200 ID 查看原管码。</li>
+        <li>可在首页、照片预览或复核时导入 UTF-8 CSV 样本表，包含 ecc200_id 和 sample_id 两列。导入后默认显示 Sample ID，可切换到 ECC200 ID 查看原管码。</li>
         <li>点击孔位查看局部原图。仅上传照片时可补录 ECC200 ID。导入样本表后，输入任一编号即可匹配另一项，也可按样本编号或管码搜索剩余样本。请核对后点「保存修改」。</li>
         <li>在「集中复核」中核对局部图。确认所有可勾选的孔都为空后，可点「全选」，再点「标记 N 个空孔」。疑似有标签、有候选管码或异常的孔会跳过。</li>
         <li>导入样本表后可在「联合复核」中一起核对多个孔、交换样本、重置草稿。排除推断和识别冲突需要再次核实。没有把握可暂不分配。</li>
         <li>「补拍识别」可使用同一块板的第二张照片。先核对方向，再点「加入复核」，点击对应线索并确认分配。补拍无法确认原图 A1 位置。</li>
         <li>确认后可下载位置明细和当前选中的矩阵。切换矩阵可分别下载，两个矩阵使用相同的文件名。刷新或关闭页面会清除本次任务。</li>
+        <li>首页的「体验 Demo」使用内置照片和虚构的样本编号。点击示例表旁的 × 可体验仅照片模式。导入自己的数据或使用补拍前请先退出 Demo。</li>
       </ol>
       <button class="primary" @click="emit('close')">知道了</button>
     </template>
     <template v-else-if="completed">
       <div class="success"><CircleCheck/></div>
-      <h2 id="dialog-title">复核完成</h2>
+      <h2 id="dialog-title">{{photo.example?'Demo · 复核完成':'复核完成'}}</h2>
       <p>有效管码 {{96-emptyCount}} 个，空孔 {{emptyCount}} 个。{{mapping?'切换后可分别下载两种矩阵，保存时请注意同名文件。':'选择需要的 CSV 文件下载。'}}</p>
       <div v-if="mapping" class="download-view"><span>下载矩阵</span><MatrixSwitch v-model="view"/></div>
-      <a v-for="(url,name) in urls" :key="name" :href="url" :download="name" @click="emit('download')">
+      <a v-for="(url,name) in urls" :key="name" :href="url" :download="filename(name)" @click="emit('download')">
         <List v-if="name==='plate.csv'"/><Grid3x3 v-else/>
-        <span><strong>{{name}}</strong><small>{{name==='plate.csv'?(mapping?'孔位、管码与样本编号 · 96 行':'孔位与管码 · 96 行'):matrixName+' 矩阵 · 8 行 × 12 列'}}</small></span>
+        <span><strong>{{filename(name)}}</strong><small>{{name==='plate.csv'?(mapping?'孔位、管码与样本编号 · 96 行':'孔位与管码 · 96 行'):matrixName+' 矩阵 · 8 行 × 12 列'}}</small></span>
         <Download/>
       </a>
-      <footer><button class="link" @click="emit('back')"><ArrowLeft/>返回修改</button><button class="primary" @click="emit('reset')">下一块孔板</button></footer>
+      <footer><button class="link" @click="emit('back')"><ArrowLeft/>返回修改</button><button class="primary" @click="emit('reset')">{{photo.example?'退出 Demo':'下一块孔板'}}</button></footer>
     </template>
     <template v-else-if="pending.length">
       <h2 id="dialog-title">复核 {{pending.length}} 个孔位</h2>
@@ -107,7 +109,7 @@ onBeforeUnmount(()=>{release();el.value?.close()})
       </footer>
     </template>
     <template v-else>
-      <h2 id="dialog-title">确认复核结果</h2>
+      <h2 id="dialog-title">{{photo.example?'Demo · 确认复核结果':'确认复核结果'}}</h2>
       <p>{{ photo.filename }} · 共 96 孔<br v-if="mapping"><template v-if="mapping">{{mapping.name}} · 已匹配 {{96-emptyCount}} 条，共 {{mapping.byCode.size}} 条记录</template></p>
       <div class="summary">
         <span>有效管码 <b>{{96-emptyCount}}</b></span>
@@ -171,7 +173,7 @@ a {display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-
 a:hover{background:#f1fbf9;border-color:var(--accent)}
 a svg {color:var(--accent);width:22px;height:22px}
 a svg:last-child{margin-left:auto}
-a strong {font-size:15px}small {font-size:12px;color:var(--secondary)}
+a strong {font-size:15px;overflow-wrap:anywhere}small {font-size:12px;color:var(--secondary)}
 a small {display:block;margin-top:5px}
 @media(max-width:600px){dialog{padding:22px 16px}.batch{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}article{padding:8px}article label{gap:4px}article label span,.approve{font-size:13px}footer{flex-wrap:wrap}}
 </style>

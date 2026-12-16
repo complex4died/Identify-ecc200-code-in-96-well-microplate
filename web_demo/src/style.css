@@ -15,12 +15,15 @@ svg { display:block;width:18px;height:18px;flex:none;stroke-width:1.85 }
 header {background:#fff; border-bottom:1px solid var(--line)}
 .bar,.brand,.actions,.help,.panel-head,h2,.note,.alert {display:flex;align-items:center}
 .bar {min-height:72px}
+.jump-matrix {display:none}
 .brand {font-size:22px;font-weight:700;letter-spacing:-.9px;color:#152a3c;gap:10px}
 .brand svg {width:35px;height:35px}
 h1 {font-size:15px;font-weight:500;margin:0 0 0 19px;padding-left:19px;border-left:1px solid #cad5dc;color:#536479}
 .actions {margin-left:auto;gap:12px}
 .attach {display:flex;align-items:center;color:#304659;border:1px solid #cdd8df;border-radius:8px}
 .attach-file {gap:7px;padding:0 12px;height:37px;font-weight:550;min-width:0}
+a.attach-file {display:inline-flex;align-items:center;justify-content:center;color:inherit;text-decoration:none}
+a.attach-file:hover {text-decoration:underline}
 .attach-file span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:165px}
 .attach-file small {font-size:12px;font-weight:400;color:var(--secondary)}
 .attach.linked {background:#effaf6;border-color:#bcdfd7;color:var(--dark)}
@@ -56,14 +59,19 @@ h2 svg {color:var(--accent);width:19px;height:19px;stroke-width:2}
 .alert {overflow-wrap:anywhere}
 .alert button {margin-left:auto}
 .cover {position:fixed;inset:0;z-index:30;background:#edf6f6d9;display:grid;place-items:center;pointer-events:none;backdrop-filter:blur(3px)}
-.cover div,.loading div {display:flex;gap:10px;align-items:center;justify-content:center;font-size:16px;font-weight:550;color:var(--accent)}
-.loading,.empty-panel {display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:58vh;gap:15px}
-.loading {border-radius:15px;background:linear-gradient(105deg,#fdfefe,#edf3f5 45%,#fdfefe);background-size:210%;animation:pulse 2s linear infinite}
-.empty-panel>svg {height:48px;width:48px;color:var(--accent)}
-.empty-panel p {color:var(--secondary);margin:0;text-align:center}
+.cover div {display:flex;gap:10px;align-items:center;justify-content:center;font-size:16px;font-weight:550;color:var(--accent)}
+main:focus {outline:none}
+main.start {max-width:1024px;padding-top:clamp(30px,8vh,110px)}
+.bar.welcome .help {margin:0;width:auto;min-height:42px}
+.welcome .help span {display:inline}
+@media(min-width:650px){.bar.welcome h1 {display:block}}
+@media(max-width:720px){
+  main.start,.bar.welcome {width:calc(100% - 32px)}
+  main.start {padding-top:22px}
+  .bar.welcome {display:flex;justify-content:space-between;padding:0}
+}
 .spin {animation:spin 1.8s linear infinite}
 @keyframes spin {to{transform:rotate(360deg)}}
-@keyframes pulse {to{background-position:-210%}}
 body:has(dialog[open]),body:has(.full){overflow:hidden}
 @media(max-width:1120px){.container{width:96%}.workbench{gap:12px;min-height:370px}.panel-head{padding:0 15px;min-height:50px}main{padding-top:16px}.bar{min-height:64px}}
 @media(max-width:900px){.workbench{grid-template-columns:minmax(0,1fr)}.bar h1{display:none}.note{flex-wrap:wrap}.container{width:95%}}
@@ -73,18 +81,23 @@ body:has(dialog[open]),body:has(.full){overflow:hidden}
 @media(max-width:1020px){.bar h1{display:none}.actions{gap:9px}.help{margin:0}}
 @media(max-width:760px){.help span{display:none}.attach-file span{max-width:108px}.actions{gap:6px}.attach-file{padding:0 8px}.actions .outline,.actions .primary{padding:0 9px}}
 @media(max-width:650px){
-  .bar{display:grid;grid-template-columns:1fr auto auto;gap:7px;padding:9px 0}
+  .bar{display:grid;grid-template-columns:1fr auto auto auto;gap:7px;padding:9px 0}
   .actions{display:contents}
   .brand{grid-column:1;grid-row:1}
-  .help{grid-column:2;grid-row:1;width:32px}
-  .actions .primary{grid-column:3;grid-row:1}
+  .jump-matrix {display:inline-flex;grid-column:2;grid-row:1;min-height:36px}
+  .help{grid-column:3;grid-row:1;width:32px}
+  .actions .primary{grid-column:4;grid-row:1}
   .actions .upload{grid-column:1;grid-row:2}
   .attach{grid-column:2/-1;grid-row:2;justify-content:center}
   .attach-file{height:33px;font-size:13px;flex:1}
-  .attach-file span{max-width:96px}
+  .attach-file span{max-width:112px}
   .actions .attach .remove svg{display:block;width:16px}
   .actions .attach.linked .attach-file svg{display:none}
   .cover div{padding:14px;font-size:14px}
+}
+@media(max-width:360px){
+  .bar {gap:5px}
+  .jump-matrix svg {display:none}
 }
 
 @media(min-width:901px) and (max-height:935px){

@@ -1,4 +1,5 @@
 import base64
+import csv
 import io
 import unittest
 from types import SimpleNamespace
@@ -41,6 +42,17 @@ class WebTest(unittest.TestCase):
         with self.client.get("/") as response:
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
+
+    def test_demo_download_matches_bundled_photo(self):
+        with self.client.get("/assets/sample_info.csv") as sheet:
+            self.assertEqual(sheet.status_code, 200)
+            self.assertEqual(sheet.data, (BASE / "public/assets/sample_info.csv").read_bytes())
+            rows = list(csv.DictReader(io.StringIO(sheet.data.decode("utf-8-sig"))))
+        self.assertEqual([row["sample_id"] for row in rows], [f"DEMO-{i:03d}" for i in range(1, 91)])
+        wells = self.client.get("/api/example").get_json()["wells"]
+        self.assertEqual(len(wells), 96)
+        self.assertEqual([w["name"] for w in wells if not w["id"]], [f"H{i}" for i in range(7, 13)])
+        self.assertCountEqual([w["id"] for w in wells if w["id"]], [r["ecc200_id"] for r in rows])
 
     def test_health_and_host_filter(self):
         expected = {"service": "MatrixMap", "status": "ok"}

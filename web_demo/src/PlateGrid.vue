@@ -17,6 +17,14 @@ function title(w) {
 }
 const emit=defineEmits(['select'])
 const focus = ref('')
+const panel = ref()
+function showSelection() {
+  const cell=panel.value.querySelector('td .active')
+  cell?.focus({preventScroll:true})
+  cell?.scrollIntoView({inline:'center',block:'nearest'})
+  panel.value.scrollIntoView({block:'start'})
+}
+defineExpose({showSelection})
 const legend = computed(()=>Object.entries(labels).map(([kind,label])=>({
   label,kind,count:props.wells.filter(w=>w.kind===kind).length
 })).filter(x=>x.count || ['pending','empty'].includes(x.kind)))
@@ -30,7 +38,7 @@ function move(e,i) {
 watch(legend,()=>{ if(!legend.value.find(l=>l.kind===focus.value && l.count)) focus.value='' })
 </script>
 <template>
-  <section class="panel matrix">
+  <section ref="panel" class="panel matrix">
     <div class="panel-head">
       <h2><Grid3x3/>孔位矩阵</h2>
       <template v-if="mapped">
