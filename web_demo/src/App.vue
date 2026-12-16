@@ -215,14 +215,13 @@ onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeClose);revo
   <div class="shell" @dragover.prevent="drag" @dragleave="leave" @drop.prevent="drop">
     <header>
       <div class="container bar" :class="{welcome:!photo}">
-        <div class="brand">
+        <h1 class="brand">
           <svg viewBox="0 0 36 36" aria-hidden="true">
             <rect width="36" height="36" rx="10" fill="#087d6e"/>
             <g fill="#fff"><circle v-for="n in 9" :key="n" :cx="10+8*((n-1)%3)" :cy="10+8*Math.floor((n-1)/3)" :r="n===5?3.7:2.45" :opacity="(n===3 || n===7) ? .58 : 1"/></g>
           </svg>
           MatrixMap
-        </div>
-        <h1>96 孔板识别与复核</h1>
+        </h1>
         <button v-if="photo" class="link jump-matrix" @click="matrix.showSelection()"><Grid3x3/>查看矩阵</button>
         <div class="actions">
           <button class="help" aria-label="操作说明" :disabled="busy" @click="dialog='help'"><CircleHelp/><span>操作说明</span></button>
