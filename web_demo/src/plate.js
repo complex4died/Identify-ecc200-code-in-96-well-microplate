@@ -42,10 +42,40 @@ export async function readSampleInfo(file) {
   let text
   try { text = new TextDecoder('utf-8',{fatal:true}).decode(bytes) }
   catch { throw new Error('请将样本表另存为 CSV UTF-8 后重新导入。') }
-  return { name:file.name, byCode:parseSampleInfo(text) }
+  const byCode = parseSampleInfo(text)
+  const bySample = new Map()
+  for (const [code,sample] of byCode) bySample.set(sample,code)
+  return { name:file.name, byCode, bySample }
 }
 
-// The editable id is always the ECC200 code, even in the Sample ID view.
+// Only the last field edited is a draft. Store the code alone on confirmation.
+export function resolveDraft(mapping, wells, current, field, value) {
+  const text = value.trim()
+  const id = field==='sample' ? mapping?.bySample.get(text) || '' : text
+  const sampleId = field==='sample' ? text : mapping?.byCode.get(id) || ''
+  let issue = ''
+  if (text && mapping && (!id || !sampleId)) {
+    issue = '样本表中找不到此 '+(field==='sample'?'Sample ID':'ECC200 ID')+'，请核对编号。'
+  } else if (id) {
+    const owner = wells.find(w=>w.name!==current && !w.empty && w.id===id)
+    if (owner) issue = '该编号已在 '+owner.name+' 使用，请先核对。'
+    else if (unsafe(id)) issue = '编号含不支持的起始符或控制字符'
+  }
+  return {id,sampleId,issue}
+}
+
+export function remainingSamples(mapping,wells) {
+  const used = new Set(wells.filter(w=>!w.empty && w.id).map(w=>w.id))
+  return [...mapping.byCode].filter(([code])=>!used.has(code))
+}
+
+export function canBatchEmpty(w) {
+  return w.pending && !w.id && !w.empty && w.state==='unread' &&
+    (!w.extra || (w.extra.state==='unread' && ['unknown','possible_empty'].includes(w.extra.hint) &&
+      !w.extra.original && !w.extra.candidates?.some(Boolean))) &&
+    ['unknown','possible_empty'].includes(w.hint) && !w.candidates?.some(Boolean)
+}
+
 export function classify(wells, mapping=null) {
   const counts = new Map()
   for (const w of wells) {
@@ -63,6 +93,14 @@ export function classify(wells, mapping=null) {
     } else {
       state = ['conflict', 'duplicate', 'ambiguous'].includes(w.state) ? 'conflict' : 'pending'
       issue = issues[w.state] || '未填写编号'
+      if (w.state==='unread' && w.hint==='possible_label') issue = '疑似有标签，未读出管码'
+      if(w.extra?.original) issue='补拍读到管码，请确认'
+      else if(w.extra?.candidates?.some(Boolean)) issue='补拍有候选管码，请核对'
+      else if(w.extra?.hint==='possible_label' && w.state==='unread') issue='补拍疑似有标签，请核对'
+    }
+    if(w.recheck) {
+      issue = [issue,w.recheck].filter(Boolean).join('。')
+      state = 'conflict'
     }
     return { ...w, sampleId, kind:state, issue, pending:!!issue }
   })
@@ -96,14 +134,32 @@ export function makeFiles(wells, mapping=null, view=mapping?'sample':'ecc200') {
   return { 'plate.csv':csv(detail), 'plate_matrix.csv':csv(matrix) }
 }
 
-export async function readPlate(file) {
+export async function requestPhoto(endpoint, file, signal) {
   if (file && file.size > 32 * 1024 * 1024) throw new Error('单张照片不能超过 32 MB。')
-  const response = await fetch(file ? '/api/recognize' : '/api/example',
-    file ? {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file} : {})
+  if (file?.size === 0) throw new Error('照片内容为空，请下载原图后重新选择。')
+  const response = await fetch('/api/'+endpoint,
+    file ? {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file, signal} : {signal})
   const data = await response.json()
-  if (!response.ok) throw new Error(data.error || '识别失败，请检查图片。')
-  if (data.wells.length !== 96) throw new Error('网格不完整，请重拍。')
-  const jpg = Uint8Array.from(atob(data.preview.split(',')[1]), c => c.charCodeAt(0))
+  if (!response.ok) {
+    const error = new Error(data.error || '读取失败，请检查图片。')
+    error.format = data.format
+    error.code = data.code
+    if(data.code==='grid') error.alignment = data.alignment
+    throw error
+  }
+  return data
+}
+
+export async function readPlate(file, rotation=0, signal, corners=null) {
+  const params=new URLSearchParams()
+  if(rotation) params.set('rotation',rotation)
+  if(corners) params.set('corners',corners.flat().map(n=>n.toFixed(3)).join(','))
+  const endpoint='recognize'+(params.toString()?'?'+params:'')
+  const data = await requestPhoto(file ? endpoint : 'example', file, signal)
+  if (data.wells.length !== 96 || data.wells.some((w,i)=>w.name!==names[i])) throw new Error('网格不完整，请重拍。')
+  const binary = atob(data.preview.split(',')[1])
+  const jpg = new Uint8Array(binary.length)
+  for(let i=0;i<binary.length;i++) jpg[i]=binary.charCodeAt(i)
   const preview = URL.createObjectURL(new Blob([jpg],{type:'image/jpeg'}))
   return { ...data, preview, filename:file?.name || 'simulation_real_1.jpg', example:!file,
     wells: data.wells.map(w => ({...w, original:w.id, empty:false})) }

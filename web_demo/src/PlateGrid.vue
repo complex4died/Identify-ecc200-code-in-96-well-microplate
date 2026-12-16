@@ -13,7 +13,7 @@ function cell(w) {
   return matrixValue(w,view.value) || (w.kind==='conflict'?'! 异常':'待复核')
 }
 function title(w) {
-  return [w.name,w.id && 'ECC200 ID '+w.id,w.sampleId && 'Sample ID '+w.sampleId,w.issue || labels[w.kind]].filter(Boolean).join(' · ')
+  return [w.name,w.id && 'ECC200 ID '+w.id,w.sampleId && 'Sample ID '+w.sampleId,w.issue || w.source || labels[w.kind],w.warning].filter(Boolean).join(' · ')
 }
 const emit=defineEmits(['select'])
 const focus = ref('')

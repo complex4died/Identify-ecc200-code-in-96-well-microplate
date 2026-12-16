@@ -111,8 +111,10 @@ def resolve_retries(mapping):
 
 
 def recognize(image, rows=8, cols=12, corners=None, retry=True, dmtx=None,
-              detector=None, reconstruct=False):
-    results = decode_ecc200(image)
+              detector=None, reconstruct=False, results=None):
+    # Web callers also need the raw readings if the grid cannot be resolved.
+    if results is None:
+        results = decode_ecc200(image)
     try:
         mapping = map_to_plate(results, rows, cols, corners)
     except ValueError:

@@ -1,25 +1,36 @@
 <script setup>
-import { ref, computed, shallowRef, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, shallowRef, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { CloudUpload, CircleHelp, Check, FileDown, RefreshCw, TriangleAlert, X, ImageUp, FileSpreadsheet } from 'lucide-vue-next'
 import PhotoViewer from './PhotoViewer.vue'
 import PlateGrid from './PlateGrid.vue'
 import WellReview from './WellReview.vue'
 import ReviewDialog from './ReviewDialog.vue'
-import { readPlate, readSampleInfo, classify } from './plate'
+import JointReview from './JointReview.vue'
+import SupplementReview from './SupplementReview.vue'
+import PhotoPreview from './PhotoPreview.vue'
+import { readPlate, readSampleInfo, classify, canBatchEmpty, remainingSamples, resolveDraft } from './plate'
+import { assess, commitAssignments, jointWells } from './review.js'
 
 const photo=shallowRef(null), index=ref(0), busy=ref(false), error=ref(''), dialog=ref('')
 const picker=ref(), editor=ref(), dragging=ref(false), confirmed=ref(false), downloaded=ref(false)
-const csvPicker=ref(), mapping=shallowRef(null), view=ref('ecc200')
+const csvPicker=ref(), mapping=shallowRef(null), view=ref('ecc200'), jointEditor=ref()
+const upload=shallowRef(null)
+const touch=window.matchMedia('(pointer: coarse)').matches
 const wells=computed(()=>classify(photo.value?.wells || [],mapping.value))
 const pending=computed(()=>wells.value.map((w,i)=>({...w,index:i})).filter(w=>w.pending))
-const dirty=computed(()=>editor.value?.editing || (!downloaded.value && photo.value &&
-  (!photo.value.example || confirmed.value || photo.value.wells.some(w=>w.empty || w.id!==w.original))))
+const joint=computed(()=>!!mapping.value && jointWells(wells.value).length>=2)
+const dirty=computed(()=>editor.value?.editing || jointEditor.value?.dirty || (!downloaded.value && photo.value &&
+  (!photo.value.example || photo.value.supplement || confirmed.value || photo.value.wells.some(w=>w.empty || w.id!==w.original))))
 function allowClear() {
   return !dirty.value || window.confirm('当前结果还没有下载。确定放弃这次任务吗？')
 }
+const draftWarning='请先保存或取消正在编辑的编号。'
+watch(()=>editor.value?.editing,editing=>{
+  if(!editing && error.value===draftWarning) error.value=''
+})
 function noDraft() {
   if(!editor.value?.editing) return true
-  error.value='请先保存或取消正在编辑的管码。'
+  error.value=draftWarning
   editor.value.focus()
   return false
 }
@@ -32,6 +43,7 @@ function select(i,focus=false) {
 }
 function revoke() {
   if (photo.value) URL.revokeObjectURL(photo.value.preview)
+  if (photo.value?.supplement) URL.revokeObjectURL(photo.value.supplement.preview)
 }
 function setMapping(table) {
   mapping.value=table
@@ -41,6 +53,25 @@ function setMapping(table) {
 }
 function removeMapping() {
   if(noDraft()) setMapping(null)
+}
+function closePreview() {
+  upload.value=null
+  dialog.value=''
+}
+function realign() {
+  if(!noDraft()) return
+  if((photo.value.supplement || confirmed.value || photo.value.wells.some(w=>w.empty || w.id!==w.original)) &&
+    !window.confirm('重新识别成功后会重置当前修改、补拍和复核进度。继续调整网格吗？')) return
+  const resume=photo.value.calibration
+  upload.value={file:resume.file,table:mapping.value,resume}
+  dialog.value='preview'
+}
+function usePhoto(result,table) {
+  revoke()
+  photo.value=result
+  setMapping(table)
+  index.value=result.example ? 0 : (pending.value[0]?.index ?? 0)
+  closePreview()
 }
 async function load(file=null,csv=null) {
   const tableOnly=!file && !!csv
@@ -55,12 +86,11 @@ async function load(file=null,csv=null) {
     const table=csv ? await readSampleInfo(csv) : (preselected ? mapping.value : null)
     if(tableOnly) {
       setMapping(table)
+    } else if(file) {
+      upload.value={file,table}
+      dialog.value='preview'
     } else {
-      const result=await readPlate(file)
-      revoke()
-      photo.value=result
-      setMapping(table)
-      index.value=file ? (pending.value[0]?.index ?? 0) : 0
+      usePhoto(await readPlate(),table)
     }
   } catch(e) {
     error.value=(e instanceof TypeError || e instanceof SyntaxError ? '无法连接识别服务，请确认 MatrixMap 已启动并检查网络。' : e.message)
@@ -83,23 +113,61 @@ function changed() {
 }
 function setWell(action,value='') {
   const w=photo.value.wells[index.value]
-  if(action==='empty' && w.id && !window.confirm('将 '+w.name+' 标记为空孔会清除当前编号 '+w.id+'。确定继续吗？')) return
+  const current=wells.value[index.value]
+  if(action==='manual') {
+    if(!value || resolveDraft(mapping.value,wells.value,w.name,'ecc200',value).issue) return
+    const inferred=mapping.value && !w.id && remainingSamples(mapping.value,wells.value).length===1
+    const {source,warning}=assess(wells.value,w,value,inferred)
+    if((warning || source==='排除推断') && !window.confirm(w.name+' 将使用 '+value+'。'+
+      (warning ? '识别冲突。'+warning : '仅凭剩余样本无法确定孔位')+'。已核对实物或其他照片，仍要保存吗？')) return
+    Object.assign(w,{source,warning})
+  } else if(action==='keep') {
+    if(!w.recheck || !window.confirm(w.name+' 的补拍线索与现有记录冲突。已核对实物，确认保留原记录吗？')) return
+    w.warning=w.recheck
+    w.recheck=''
+    changed()
+    return
+  } else {
+    if(action==='empty' && !canBatchEmpty(current)) {
+      const reason=w.id ? '将清除当前编号 '+w.id : current.issue
+      if(!window.confirm(w.name+' '+reason+'。请核对原图和补拍，确定将该孔标记为空孔吗？')) return
+    }
+    w.source=w.warning=''
+  }
   w.id=action==='reset'?w.original:value
   w.empty=action==='empty'
+  w.recheck=''
   changed()
 }
+function open(mode) {
+  if(noDraft()) dialog.value=mode
+}
+function applyJoint(changes,checked) {
+  photo.value.wells=commitAssignments(photo.value.wells,changes,checked)
+  changed()
+  dialog.value=''
+  index.value=pending.value[0]?.index ?? wells.value.findIndex(w=>w.name===changes[0].name)
+}
+function applySupplement(result) {
+  if(photo.value.supplement) URL.revokeObjectURL(photo.value.supplement.preview)
+  photo.value=result
+  changed()
+  index.value=pending.value.find(w=>w.recheck || w.extra?.candidates?.length)?.index ?? pending.value[0]?.index ?? index.value
+  dialog.value=joint.value && pending.value.length?'joint':''
+}
 function review() {
-  if(noDraft()) dialog.value=confirmed.value?'downloads':'review'
+  if(confirmed.value) open('downloads')
+  else open(joint.value && pending.value.length && !pending.value.some(canBatchEmpty)?'joint':'review')
 }
 function picked(names) {
   if(names===null){confirmed.value=true;return}
   for(const w of pending.value) {
-    if(!w.id && names.includes(w.name)) Object.assign(photo.value.wells[w.index],{id:'',empty:true})
+    if(canBatchEmpty(w) && names.includes(w.name)) Object.assign(photo.value.wells[w.index],{id:'',empty:true,source:'',warning:''})
   }
   changed()
   if(pending.value.length) {
     index.value=pending.value[0].index
-    dialog.value=''
+    dialog.value=joint.value && !pending.value.some(canBatchEmpty)?'joint':''
   }
 }
 function manual(i,choices){
@@ -139,8 +207,8 @@ onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeClose);revo
         <h1>96 孔板识别与复核</h1>
         <div class="actions">
           <button class="help" aria-label="操作说明" :disabled="busy" @click="dialog='help'"><CircleHelp/><span>操作说明</span></button>
-          <input type="file" ref="picker" hidden multiple accept=".heic,.heif,.jpg,.jpeg,.png,.bmp,.tiff,.tif,.csv" @change="files($event.target.files);$event.target.value=''">
-          <button class="outline upload" @click="picker.click()" :disabled="busy" title="可同时选择一张照片和一份 CSV 样本表"><CloudUpload/>上传照片</button>
+          <input type="file" ref="picker" hidden :multiple="!touch" :accept="touch?'image/*':'image/*,.heic,.heif,.hif,.jpg,.jpeg,.mpo,.webp,.avif,.png,.bmp,.tiff,.tif,.csv'" @change="files($event.target.files);$event.target.value=''">
+          <button class="outline upload" @click="picker.click()" :disabled="busy" :title="touch?'从相册或文件中选择一张照片':'可同时选择一张照片和一份 CSV 样本表'"><CloudUpload/>上传照片</button>
           <input type="file" ref="csvPicker" hidden accept=".csv" @change="files($event.target.files,true);$event.target.value=''">
           <div class="attach" :class="{linked:mapping}">
             <button :disabled="busy" class="attach-file" @click="csvPicker.click()"
@@ -159,20 +227,25 @@ onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeClose);revo
       <div v-if="!photo && busy" class="loading" role="status"><div>正在读取示例照片并识别孔位…</div></div>
       <template v-if="photo">
         <div :inert="busy">
+          <div class="calibration-note" v-if="photo.calibration || photo.unassigned.length">
+            <span v-if="photo.calibration">辅助定位 · 原图读到 {{photo.calibration.alignment.hits.length}} 个管码</span>
+            <span v-if="photo.unassigned.length" class="outside">网格外编号未自动分配 · {{photo.unassigned.join('、')}}</span>
+            <button v-if="photo.calibration" class="link" @click="realign">重新定位</button>
+          </div>
           <div class="workbench">
             <PhotoViewer :key="photo.preview" :photo="photo" :wells="wells" :index="index" @select="select"/>
-            <WellReview ref="editor" :key="photo.preview+index+wells[index].kind+wells[index].id" :photo="photo" :wells="wells" :pending="pending" :index="index" :mapping="mapping" @select="select" @review="review" @change="setWell"/>
+            <WellReview ref="editor" :key="photo.preview+index+wells[index].kind+wells[index].id" :photo="photo" :wells="wells" :pending="pending" :index="index" :mapping="mapping" :joint="joint" @select="select" @review="open('review')" @open="open" @change="setWell"/>
           </div>
           <PlateGrid :key="photo.preview" v-model:view="view" :mapped="!!mapping" :wells="wells" :index="index" @select="select"/>
           <div class="note">
-            <span>{{mapping?'修改管码后会重新匹配 Sample ID。点击上方样本表可替换文件。':'可同时拖入照片和 sample_info.csv，或只上传照片查看 ECC200 ID。'}}</span>
+            <span>{{mapping?'可输入任一编号，或从剩余样本中选择。核对两个编号后保存。':'仅上传照片可查看 ECC200 ID。导入样本表可切换至 Sample ID。'}}</span>
             <span>照片由 MatrixMap 服务器处理 · 样本表仅在浏览器中匹配</span>
           </div>
         </div>
       </template>
       <section class="empty-panel panel" v-else-if="!busy">
         <ImageUp/><h2>上传一张 96 孔板照片</h2>
-        <p>拖入或选择照片，保持 A1 位于左上方。可同时选择一份 CSV 样本表。</p>
+        <p>选择照片后可旋转方向，让 A1 位于左上方。样本表可单独导入。</p>
         <button class="primary" @click="picker.click()">选择照片</button>
         <button class="link" @click="load()">使用示例照片</button>
       </section>
@@ -181,6 +254,15 @@ onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeClose);revo
       <div v-if="dragging"><CloudUpload/>松开导入照片、CSV 样本表或两者</div>
       <div v-else><RefreshCw class="spin"/>正在定位孔板并识别样本编号…</div>
     </div>
-    <ReviewDialog v-if="dialog" v-model:view="view" :mapping="mapping" :help="dialog==='help'" :downloads="dialog==='downloads'" :photo="photo" :wells="wells" :pending="pending" @select="manual" @close="dialog=''" @confirm="picked" @download="downloaded=true" @reset="reset" @back="confirmed=false;dialog=''"/>
+    <PhotoPreview v-if="dialog==='preview'" :file="upload.file" :resume="upload.resume" :table-name="upload.table?.name" @ready="usePhoto($event,upload.table)" @close="closePreview"/>
+    <JointReview v-else-if="dialog==='joint'" ref="jointEditor" :photo="photo" :wells="wells" :mapping="mapping" @apply="applyJoint" @supplement="applySupplement" @close="dialog=''"/>
+    <SupplementReview v-else-if="dialog==='supplement'" :photo="photo" :mapping="mapping" @apply="applySupplement" @close="dialog=''"/>
+    <ReviewDialog v-else-if="dialog" v-model:view="view" :mapping="mapping" :joint="joint" :help="dialog==='help'" :downloads="dialog==='downloads'" :photo="photo" :wells="wells" :pending="pending" @select="manual" @joint="open('joint')" @close="dialog=''" @confirm="picked" @download="downloaded=true" @reset="reset" @back="confirmed=false;dialog=''"/>
   </div>
 </template>
+
+<style scoped>
+.calibration-note {display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;color:var(--dark);background:#e6f6f1;border-radius:10px;margin-bottom:12px;padding:8px 14px;font-size:13px;line-height:1.5}
+.calibration-note button {margin-left:auto;min-height:30px}
+.outside {color:#9d4612;overflow-wrap:anywhere}
+</style>
